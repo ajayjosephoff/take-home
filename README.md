@@ -1,87 +1,128 @@
+<div align="center">
+
 # Field Visit
 
-An Expo SDK 58 mobile app for agents who visit shops with unreliable connectivity.
-On iOS and Android, log a shop visit offline and see it in Today's Visits.
-Pending visits sync to an in-memory mock server when connectivity returns. The browser
-preview directs users to mobile because storage is native-only.
+**Log shop visits offline. Sync when the connection returns.**
 
-## Run locally
+React Native · Expo SDK 58 · TypeScript · SQLite
 
-Use Node.js 24 or 26 with built-in SQLite and npm. From the repository root run:
+[Quick start](#quick-start) · [Offline demo](#offline-demo) · [Architecture](#architecture) · [Testing](#testing)
 
-```sh
+</div>
+
+---
+
+Field Visit is an iOS and Android app for field agents who work in areas with unreliable coverage. A visit appears in the day’s list as soon as it’s saved to SQLite. Agents can move on to the next shop while the app handles retries.
+
+| Screen | What you can do |
+| --- | --- |
+| [Today’s Visits](src/screens/todays-visits.tsx) | Review visits newest first, check sync status, and retry failed visits. |
+| [Log Visit](src/screens/log-visit.tsx) | Enter a shop name and outcome, add a note, and optionally photograph the shop front. Preview, retake, or remove the photo before saving. |
+
+> [!NOTE]
+> **Synced** means the in-memory mock API acknowledged the visit details. No backend or API keys are required. Photos stay on the device.
+
+## Quick start
+
+Use Node.js 24 or 26 and npm. The repository tests use Node’s built-in SQLite module.
+
+```bash
+git clone https://github.com/ajayjosephoff/take-home.git
+cd take-home
 npm ci
-npm run ios       # macOS with Xcode and a simulator
-# or
-npm run android   # Android SDK and emulator or connected device
 ```
 
-Rebuild an existing native installation after adding native packages. For later
-JavaScript changes, run `npm start` and open the installed app. To check offline logging, open
-Log Visit in airplane mode, enter a shop and outcome, then save. Confirm the new pending row
-appears first and persists after relaunch. Reconnect and check that its status changes to Synced. Use a release build to test cold
-startup without a Metro connection.
+Choose a native target. The web preview doesn’t support visit storage.
 
-```sh
+| Target | Requirements | Command |
+| --- | --- | --- |
+| iOS Simulator | macOS, Xcode, CocoaPods | `npm run ios` |
+| Physical iPhone | macOS, Xcode, CocoaPods, device signing | `npm run ios -- --device` |
+| Android | Android SDK, JDK, emulator or connected device | `npm run android` |
+
+Use a physical phone to test camera capture. After the first native build, run `npm start` for JavaScript changes. Rebuild when native dependencies or permissions change.
+
+## Offline demo
+
+1. Open the app, enable airplane mode, and make sure Wi-Fi is off.
+2. Tap **+ Log Visit**. Enter **Corner Market** as the shop and **Order placed** as the outcome.
+3. Optionally tap **Take photo**, then tap **Save visit**. The new card appears at the top with a **Pending** badge.
+4. Restore connectivity with the app open. The badge changes to **Syncing** and then **Synced** without another tap.
+
+> [!TIP]
+> To check persistence, use a release build that can start without Metro. Close and reopen the app while still offline on the same day. The visit and any saved photo should still be visible.
+
+## Architecture
+
+SQLite is the source of truth. Each visit row also holds its delivery state, so one database write saves the visit and queues it for sync.
+
+```mermaid
+flowchart LR
+    UI[Visit screens] --> Hooks[React hooks]
+    Hooks --> Service[Visit service]
+    Service --> Repo[Visit repository]
+    Repo <--> DB[(SQLite)]
+    Provider[Sync provider] --> Worker[Sync worker]
+    Worker <--> Repo
+    Worker --> API[Mock API]
+```
+
+| Responsibility | Implementation |
+| --- | --- |
+| Navigation and forms | [Expo Router](src/app) delegates to screens. React Hook Form and [Zod](src/schemas/visit.ts) validate input. |
+| Local save | The [visit service](src/services/visit-service.ts) generates a UUID and commits a pending visit before sync begins. A failed save keeps the form entries. |
+| Storage | [Versioned migrations](src/database/initialize.ts) run before screens mount. The [repository](src/database/repositories/visit-repository.ts) owns SQL and atomic work claims. |
+| Photos | [Photo storage](src/services/photo-storage.ts) copies the image from camera cache into app documents. SQLite stores the filename. |
+| Lifecycle | The [sync provider](src/providers/sync-provider.tsx) listens to NetInfo and AppState. It requests sync at launch, after saves, on reconnect, and on return to the foreground. |
+
+### Sync and recovery
+
+The [sync worker](src/services/sync/sync-service.ts) processes one visit at a time. Concurrent triggers share the current run and request another pass. The worker uses the original visit ID for every attempt so the [mock API](src/services/api/visit-api.ts) can recognize replays.
+
+| Status | What happens next |
+| --- | --- |
+| **Pending** | The worker claims the visit when online and its retry time is due. |
+| **Syncing** | Success marks the visit synced. An interrupted attempt returns to pending on the next launch. |
+| **Synced** | The visit stays in SQLite and leaves the retry queue. |
+| **Failed** | The row is retained. Tap **Retry sync** on the card to reset its retry budget. |
+
+Transient failures retry after **2, 4, 8, 16, and 30 seconds**. Permanent failures skip automatic retries. The list uses [local calendar days](src/utils/local-day.ts), while the worker considers pending visits from **all dates**.
+
+## Testing
+
+```bash
 npm run typecheck
 npm run lint
 npm test -- --runInBand
 ```
 
-Jest covers local midnight across New Year and runs repository SQL against temporary files through Node SQLite. These tests do not exercise the native bridge. Keep future tests
-beside their subjects. The sync service should run with fake dependencies and
-a controlled clock, without rendering React.
+- [Repository tests](src/database/repositories/visit-repository.test.js) use temporary SQLite files to check persistence, migrations, photo references, and interrupted work.
+- [Sync tests](src/services/sync/sync-service.test.js) exercise overlapping triggers, delayed retries, manual recovery, and lost acknowledgements.
+- [Calendar tests](src/utils/local-day.test.ts) check local midnight across a year boundary.
 
-## Architecture and implementation order
+<details>
+<summary><strong>Reproduce a sync failure in the app</strong></summary>
 
-1. **Local storage (implemented).** The native provider opens SQLite with WAL and FULL synchronization. Versioned migrations run in a transaction before screens mount. The repository uses bound parameters, a visit ID primary key and indexes for creation time and due work. Each row doubles as its own sync queue entry for this create-only
-   workflow. This avoids maintaining a second queue in lockstep.
-2. **Offline logging (implemented).** The form uses React Hook Form and the Zod schema. The visit service
-   validates input, generates an Expo Crypto UUID, sets both timestamps, and
-   commits a pending row with zero retries and null sync metadata. The form retains input
-   on write failure. The provider requests sync after commit without blocking navigation. Outcome is provisionally free text and notes may be empty.
-3. **Today’s list (implemented).** Thin routes delegate to screens. Hooks read through services
-   and reload on screen focus, foregrounding and local midnight. Query
-   creation time from local midnight inclusive to the next local midnight
-   exclusive, using Unix milliseconds. Calendar arithmetic handles daylight
-   saving changes. Show status from SQLite. Keep shared components presentational.
-4. **Delivery.** One worker claims due visits from all dates. A request arriving
-   during delivery joins the running promise and asks for another pass. Transient
-   errors retry after 2, 4, 8, 16 and 30 seconds. Permanent failures and exhausted
-   retries remain in SQLite. Tap Retry sync on a failed card to reset the budget.
-   The list only shows today’s cards, so older failed rows have no manual UI yet.
-5. **Lifecycle.** The root provider recovers interrupted work at launch and
-   requests delivery after saves, on foreground, on network changes and on manual
-   retry. Backgrounding pauses new claims. No execution is assumed after termination.
+In the [sync provider](src/providers/sync-provider.tsx), replace the default `api: createMockApi(),` entry with the following configuration.
 
-## Simulating delivery failures
+```ts
+api: createMockApi({
+  latencyMs: 300,
+  failureFor: (_, attempt) => attempt <= 2 ? 'transient' : null,
+}),
+```
 
-The mock accepts all submissions after 700 ms by default. In SyncProvider, use
-`createMockApi({ latencyMs: 300, failureFor: (_, n) => n <= 2 ? 'transient' : null })`
-to simulate two retries per ID. Return `'permanent'` on attempt one to test manual retry.
-Accepted UUIDs and simulated attempt counts live only in the mock instance.
-A production endpoint would need durable idempotency across server restarts.
-Synced here means the local stub acknowledged the visit. No data leaves the device.
+Save a new visit while online. Its first two attempts fail, then the third succeeds. To test **Retry sync**, use `attempt === 1 ? 'permanent' : null` instead. Restore the default configuration after testing.
 
-Domain types live in `src/types`, validation in `src/schemas`, and pure date
-logic in `src/utils`. Imports use `@/` for `src/`. Assets and public files stay
-at the root. Interfaces describe upcoming work and have no runtime side effects.
+</details>
 
-## Optional shop photo
+## Limitations
 
-Rebuild the native app after installing the camera module. Use a physical phone
-for capture. Tap **Take photo** on Log Visit and grant camera access. You can
-retake or remove the preview before saving. Cancelling a retake preserves the
-previous photo. Denying permission still allows a text-only visit.
+- The mock keeps accepted IDs in memory. A production backend would need durable idempotency across server restarts.
+- New sync attempts pause in the background. Delivery resumes when the app is active again.
+- Older pending visits sync automatically. Older failed visits have no manual retry control because the list only shows today.
+- Photo copying and SQLite insertion are separate operations. A failed insert triggers cleanup, but termination between the two can leave an unused file.
 
-The app copies the selected image from cache to its documents directory before
-saving the row. Migration 2 adds a nullable filename to SQLite. Photos remain
-on the device. The sync badge covers visit details only. A failed insert triggers
-file cleanup, but termination between copying and inserting may leave an unused file.
+## License
 
-### Device checks before submission
-
-- Save a photo offline, relaunch on the same day, and check the preview in the list.
-- Deny camera access, then save a visit without an image.
-- Reconnect and confirm the badge changes to Synced while the image remains visible.
-- Check both screens with the keyboard open and on a phone with a display cutout.
+[MIT](LICENSE)
