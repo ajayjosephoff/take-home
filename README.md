@@ -1,8 +1,9 @@
 # Field Visit
 
 An Expo SDK 58 mobile app for agents who visit shops with unreliable connectivity.
-This foundation previews **Today's Visits → Log Visit** and native back navigation.
-The list is a placeholder. Native startup initializes SQLite before navigation. The screens do not save or send visits yet. The web preview skips SQLite.
+On iOS and Android, log a shop visit offline and see it in Today's Visits.
+Pending visits sync to an in-memory mock server when connectivity returns. The browser
+preview directs users to mobile because storage is native-only.
 
 ## Run locally
 
@@ -16,8 +17,10 @@ npm run android   # Android SDK and emulator or connected device
 ```
 
 Rebuild an existing native installation after adding native packages. For later
-JavaScript changes, run `npm start` and open the installed app. Tap Log Visit,
-then use the header back button to return.
+JavaScript changes, run `npm start` and open the installed app. To check offline logging, open
+Log Visit in airplane mode, enter a shop and outcome, then save. Confirm the new pending row
+appears first and persists after relaunch. Reconnect and check that its status changes to Synced. Use a release build to test cold
+startup without a Metro connection.
 
 ```sh
 npm run typecheck
@@ -33,32 +36,32 @@ a controlled clock, without rendering React.
 
 1. **Local storage (implemented).** The native provider opens SQLite with WAL and FULL synchronization. Versioned migrations run in a transaction before screens mount. The repository uses bound parameters, a visit ID primary key and indexes for creation time and due work. Each row doubles as its own sync queue entry for this create-only
    workflow. This avoids maintaining a second queue in lockstep.
-2. **Offline logging.** Use React Hook Form and the Zod schema. The visit service
+2. **Offline logging (implemented).** The form uses React Hook Form and the Zod schema. The visit service
    validates input, generates an Expo Crypto UUID, sets both timestamps, and
-   commits a pending row with zero retries and null sync metadata. Signal sync
-   after commit. Return success even if offline. Keep input on a local write
-   error. Outcome is provisionally free text and notes may be empty.
-3. **Today’s list.** Thin routes delegate to screens. Hooks read through services
-   and reload after committed changes, foregrounding and local midnight. Query
+   commits a pending row with zero retries and null sync metadata. The form retains input
+   on write failure. The provider requests sync after commit without blocking navigation. Outcome is provisionally free text and notes may be empty.
+3. **Today’s list (implemented).** Thin routes delegate to screens. Hooks read through services
+   and reload on screen focus, foregrounding and local midnight. Query
    creation time from local midnight inclusive to the next local midnight
    exclusive, using Unix milliseconds. Calendar arithmetic handles daylight
    saving changes. Show status from SQLite. Keep shared components presentational.
-4. **Delivery and tests.** Implement the mock API with configurable latency,
-   failures scripted by ID and attempt, and deduplication by immutable visit ID.
-   Test replay after a lost acknowledgement. Inject repository, API, clock and
-   scheduler into one sync service. Coalesce triggers into one running promise
-   and remember requests during a drain so the last insert cannot be missed.
-   Claim one due pending row atomically as syncing across **all dates**.
-   On success store syncedAt and clear errors. On transient failure persist
-   retryCount, lastSyncError and nextRetryAt using capped exponential delays.
-   Schedule the earliest due retry. Permanent or exhausted failures stay failed
-   locally until manual retry resets their budget and requeues them.
-5. **Lifecycle and resilience.** A root provider recovers interrupted syncing
-   rows to pending once at startup, then triggers delivery on launch, foreground,
-   NetInfo reconnect, save and manual retry. Treat connectivity as a hint.
-   Cancel timers and listeners on teardown. No execution is assumed after
-   termination. Test concurrent triggers, retry limits, older rows, offline
-   relaunch and process death between remote acceptance and local acknowledgement.
+4. **Delivery.** One worker claims due visits from all dates. A request arriving
+   during delivery joins the running promise and asks for another pass. Transient
+   errors retry after 2, 4, 8, 16 and 30 seconds. Permanent failures and exhausted
+   retries remain in SQLite. Tap Retry sync on a failed card to reset the budget.
+   The list only shows today’s cards, so older failed rows have no manual UI yet.
+5. **Lifecycle.** The root provider recovers interrupted work at launch and
+   requests delivery after saves, on foreground, on network changes and on manual
+   retry. Backgrounding pauses new claims. No execution is assumed after termination.
+
+## Simulating delivery failures
+
+The mock accepts all submissions after 700 ms by default. In SyncProvider, use
+`createMockApi({ latencyMs: 300, failureFor: (_, n) => n <= 2 ? 'transient' : null })`
+to simulate two retries per ID. Return `'permanent'` on attempt one to test manual retry.
+Accepted UUIDs and simulated attempt counts live only in the mock instance.
+A production endpoint would need durable idempotency across server restarts.
+Synced here means the local stub acknowledged the visit. No data leaves the device.
 
 Domain types live in `src/types`, validation in `src/schemas`, and pure date
 logic in `src/utils`. Imports use `@/` for `src/`. Assets and public files stay

@@ -1,3 +1,5 @@
+import { open } from '../test-database';
+import { createVisitService } from '@/services/visit-service';
 import { beforeEach, afterEach, test, expect } from "@jest/globals";
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -5,30 +7,6 @@ import { join } from 'node:path';
 
 import { initializeDatabase } from '../initialize';
 import { createVisitRepository } from './visit-repository';
-
-// Run the production SQL against a temporary file without a native simulator.
-const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-
-function open(path) {
-  const db = new DatabaseSync(path);
-  return {
-    close: () => db.close(),
-    execAsync: async (sql) => db.exec(sql),
-    runAsync: async (sql, ...args) => db.prepare(sql).run(...args),
-    getFirstAsync: async (sql, ...args) => db.prepare(sql).get(...args) ?? null,
-    getAllAsync: async (sql, ...args) => db.prepare(sql).all(...args),
-    async withTransactionAsync(task) {
-      db.exec('BEGIN');
-      try {
-        await task();
-        db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
-    },
-  };
-}
 
 let directory, path, db, repository;
 
@@ -99,4 +77,32 @@ test('rejects a newer schema without changing it', async () => {
   await db.execAsync('PRAGMA user_version = 99');
   await expect(initializeDatabase(db)).rejects.toThrow('Unsupported');
   expect(await db.getFirstAsync('PRAGMA user_version')).toEqual({ user_version: 99 });
+});
+
+test('offline save survives restart and only appears on its local date', async () => {
+  const time = new Date(2026, 11, 18, 23, 59).getTime();
+  const service = createVisitService(repository, () => 'offline-id', () => time);
+  const input = { shopName: '  Corner Shop ', outcome: ' Closed ', note: '' };
+  const saved = await service.save(input);
+  expect(saved).toEqual({
+    ...visit('offline-id', time), shopName: 'Corner Shop', outcome: 'Closed', note: '',
+  });
+  await expect(service.save(input)).rejects.toThrow();
+  db.close();
+  db = open(path);
+  await initializeDatabase(db);
+  repository = createVisitRepository(db);
+  let now = time;
+  const reopened = createVisitService(repository, () => 'new-id', () => now);
+  expect(await reopened.listToday()).toEqual([saved]);
+  now = new Date(2026, 11, 19).getTime();
+  expect(await reopened.listToday()).toEqual([]);
+  expect(await repository.nextDueAt()).toBe(time);
+});
+
+test.each(['shopName', 'outcome'])('rejects a blank %s before inserting', async key => {
+  const service = createVisitService(repository, () => 'invalid');
+  await expect(service.save({ shopName: 'Store', outcome: 'Open', note: '', [key]: '  ' }))
+    .rejects.toThrow();
+  expect(await repository.nextDueAt()).toBeNull();
 });
