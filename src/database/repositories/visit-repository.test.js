@@ -1,3 +1,4 @@
+import { initialSchema } from '../migrations/initial';
 import { open } from '../test-database';
 import { createVisitService } from '@/services/visit-service';
 import { beforeEach, afterEach, test, expect } from "@jest/globals";
@@ -25,7 +26,7 @@ afterEach(() => {
 
 function visit(id, time) {
   return {
-    id, shopName: "Sam's", note: '✓', outcome: 'visited',
+    id, photoName: null, shopName: "Sam's", note: '✓', outcome: 'visited',
     createdAt: time, updatedAt: time, syncStatus: 'pending', retryCount: 0,
     lastSyncAttemptAt: null, syncedAt: null, nextRetryAt: null, lastSyncError: null,
   };
@@ -105,4 +106,40 @@ test.each(['shopName', 'outcome'])('rejects a blank %s before inserting', async 
   await expect(service.save({ shopName: 'Store', outcome: 'Open', note: '', [key]: '  ' }))
     .rejects.toThrow();
   expect(await repository.nextDueAt()).toBeNull();
+});
+
+test('upgrades an existing visit without losing its pending status', async () => {
+  const legacy = open(':memory:');
+  try {
+    await legacy.execAsync(initialSchema);
+    await legacy.execAsync(`PRAGMA user_version = 1;
+      INSERT INTO visits (id, shopName, outcome, note, createdAt, updatedAt)
+      VALUES ('old', 'Store', 'Closed', '', 1, 1)`);
+    await initializeDatabase(legacy);
+    expect(await legacy.getFirstAsync('SELECT * FROM visits')).toMatchObject({
+      id: 'old', syncStatus: 'pending', photoName: null,
+    });
+  } finally {
+    legacy.close();
+  }
+});
+
+test('stores a durable photo reference across reopening instead of a cache URI', async () => {
+  const photos = { persist: async (_, id) => `shop-${id}.jpg`, remove: () => {} };
+  const service = createVisitService(repository, () => 'one', () => 10, photos);
+  await service.save({ shopName: 'Store', outcome: 'Open', note: '' }, 'file:///cache/tmp.jpg');
+  db.close();
+  db = open(path);
+  await initializeDatabase(db);
+  const rows = await createVisitRepository(db).listCreatedBetween(0, 20);
+  expect(rows[0]).toMatchObject({ photoName: 'shop-one.jpg', syncStatus: 'pending' });
+});
+
+test('rolls back the copied photo if inserting the visit fails', async () => {
+  await repository.insert(visit('one', 1));
+  const removed = [];
+  const photos = { persist: async () => 'new.jpg', remove: name => removed.push(name) };
+  const service = createVisitService(repository, () => 'one', () => 10, photos);
+  await expect(service.save({ shopName: 'Store', outcome: 'Open', note: '' }, 'temp')).rejects.toThrow();
+  expect(removed).toEqual(['new.jpg']);
 });

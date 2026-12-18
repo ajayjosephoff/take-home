@@ -20,9 +20,9 @@ export function createVisitRepository(db: SQLiteDatabase): VisitRepository {
         throw new Error('New visits must start pending with no retries');
       }
       await db.runAsync(
-        `INSERT INTO visits (id, shopName, outcome, note, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        visit.id, visit.shopName, visit.outcome, visit.note, visit.createdAt, visit.updatedAt,
+        `INSERT INTO visits (id, shopName, outcome, note, createdAt, updatedAt, photoName)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        visit.id, visit.shopName, visit.outcome, visit.note, visit.createdAt, visit.updatedAt, visit.photoName ?? null,
       );
     },
 

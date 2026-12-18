@@ -1,9 +1,11 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ActionButton } from '@/components/action-button';
 import { Placeholder } from '@/components/placeholder';
 import { useTodaysVisits } from '@/hooks/use-todays-visits';
+import { savedPhotoUri } from '@/services/photo-storage';
 import { theme } from '@/theme';
 
 const labels = { pending: 'Pending', synced: 'Synced', syncing: 'Syncing…', failed: 'Failed' };
@@ -51,6 +53,11 @@ export default function TodaysVisitsScreen() {
               <Text style={styles.title}>{item.shopName}</Text>
               <Text style={styles.body}>{item.outcome}</Text>
               {!!item.note && <Text style={styles.note}>{item.note}</Text>}
+              {item.photoName && (
+                <Image source={{ uri: savedPhotoUri(item.photoName) }} recyclingKey={item.id}
+                  accessibilityLabel={`Shop front of ${item.shopName}`}
+                  style={{ width: '100%', height: 170, borderRadius: 10 }} contentFit="cover" />
+              )}
               {item.syncStatus === 'failed' && (
                 <Pressable accessibilityRole="button" style={{ paddingVertical: 12 }}
                   onPress={() => retryFailed?.(item.id).catch(() => Alert.alert('Could not retry sync'))}>

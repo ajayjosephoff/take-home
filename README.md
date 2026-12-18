@@ -66,3 +66,22 @@ Synced here means the local stub acknowledged the visit. No data leaves the devi
 Domain types live in `src/types`, validation in `src/schemas`, and pure date
 logic in `src/utils`. Imports use `@/` for `src/`. Assets and public files stay
 at the root. Interfaces describe upcoming work and have no runtime side effects.
+
+## Optional shop photo
+
+Rebuild the native app after installing the camera module. Use a physical phone
+for capture. Tap **Take photo** on Log Visit and grant camera access. You can
+retake or remove the preview before saving. Cancelling a retake preserves the
+previous photo. Denying permission still allows a text-only visit.
+
+The app copies the selected image from cache to its documents directory before
+saving the row. Migration 2 adds a nullable filename to SQLite. Photos remain
+on the device. The sync badge covers visit details only. A failed insert triggers
+file cleanup, but termination between copying and inserting may leave an unused file.
+
+### Device checks before submission
+
+- Save a photo offline, relaunch on the same day, and check the preview in the list.
+- Deny camera access, then save a visit without an image.
+- Reconnect and confirm the badge changes to Synced while the image remains visible.
+- Check both screens with the keyboard open and on a phone with a display cutout.

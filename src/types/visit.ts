@@ -8,6 +8,7 @@ export type SyncStatus = 'pending' | 'syncing' | 'synced' | 'failed';
 // Timestamps are Unix milliseconds. Null means absent or not yet recorded.
 export type Visit = VisitInput & {
   id: string;
+  photoName: string | null;
   createdAt: number;
   updatedAt: number;
   syncStatus: SyncStatus;

@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -10,6 +10,8 @@ import { visitInputSchema } from '@/schemas/visit';
 import { theme } from '@/theme';
 import type { VisitInput } from '@/types/visit';
 
+import { ShopPhoto } from './shop-photo';
+
 const fields = [
   { name: 'shopName', label: 'Shop name' },
   { name: 'outcome', label: 'Outcome' },
@@ -18,6 +20,8 @@ const fields = [
 
 export default function LogVisitScreen() {
   const service = useVisitService();
+  const [photo, setPhoto] = useState<string>();
+  const [capturing, setCapturing] = useState(false);
   const saving = useRef(false);
   const { control, handleSubmit, setError, formState: { errors, isSubmitting } } =
     useForm<VisitInput>({ defaultValues: { shopName: '', outcome: '', note: '' } });
@@ -30,7 +34,7 @@ export default function LogVisitScreen() {
     try {
       await handleSubmit(async input => {
         try {
-          await service.save(input);
+          await service.save(input, photo);
         } catch {
           setError('root', { message: 'Could not save on this device. Your entries are still here. Try again.' });
           return;
@@ -76,8 +80,9 @@ export default function LogVisitScreen() {
           )}
         />
       ))}
+      <ShopPhoto uri={photo} onChange={setPhoto} onBusy={setCapturing} disabled={capturing || isSubmitting} />
       {errors.root && <Text role="alert" style={styles.error}>{errors.root.message}</Text>}
-      <ActionButton disabled={isSubmitting} label={isSubmitting ? 'Saving…' : 'Save visit'} onPress={submit} />
+      <ActionButton disabled={isSubmitting || capturing} label={isSubmitting ? 'Saving…' : 'Save visit'} onPress={submit} />
     </ScrollView>
   );
 }

@@ -3,8 +3,13 @@ import { visitInputSchema } from '@/schemas/visit';
 import type { Visit, VisitInput } from '@/types/visit';
 import { localDayBounds } from '@/utils/local-day';
 
+export interface PhotoStorage {
+  persist(uri: string, id: string): Promise<string>;
+  remove(name: string): void;
+}
+
 export interface VisitService {
-  save(input: VisitInput): Promise<Visit>;
+  save(input: VisitInput, photoUri?: string): Promise<Visit>;
   listToday(): Promise<Visit[]>;
 }
 
@@ -12,14 +17,19 @@ export function createVisitService(
   repository: Pick<VisitRepository, 'insert' | 'listCreatedBetween'>,
   generateId: () => string,
   now = Date.now,
+  photos?: PhotoStorage,
 ): VisitService {
   return {
-    async save(input) {
+    async save(input, photoUri) {
       const fields = visitInputSchema.parse(input);
       const timestamp = now();
+      const id = generateId();
+      if (photoUri && !photos) throw new Error('Photo storage unavailable');
+      const photoName = photoUri && photos ? await photos.persist(photoUri, id) : null;
       const visit: Visit = {
         ...fields,
-        id: generateId(),
+        id,
+        photoName,
         createdAt: timestamp,
         updatedAt: timestamp,
         syncStatus: 'pending',
@@ -29,7 +39,12 @@ export function createVisitService(
         syncedAt: null,
         lastSyncError: null,
       };
-      await repository.insert(visit);
+      try {
+        await repository.insert(visit);
+      } catch (error) {
+        if (photoName) photos?.remove(photoName);
+        throw error;
+      }
       return visit;
     },
     listToday() {

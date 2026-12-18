@@ -3,7 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { initialSchema } from './migrations/initial';
 
 // Append migrations in order. The array position + 1 is the schema version.
-const migrations = [initialSchema];
+const migrations = [initialSchema, 'ALTER TABLE visits ADD COLUMN photoName TEXT;'];
 
 export async function initializeDatabase(db: SQLiteDatabase) {
   await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');

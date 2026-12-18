@@ -7,12 +7,13 @@ import { AppState } from 'react-native';
 import { createVisitRepository } from '@/database/repositories/visit-repository';
 import { VisitContext, type VisitSession } from '@/hooks/use-visit-service';
 import { createMockApi } from '@/services/api/visit-api';
+import { photoStorage } from '@/services/photo-storage';
 import { createSyncService } from '@/services/sync/sync-service';
 import { createVisitService } from '@/services/visit-service';
 
 function createRuntime(db: SQLiteDatabase) {
   const repository = createVisitRepository(db);
-  const visits = createVisitService(repository, randomUUID);
+  const visits = createVisitService(repository, randomUUID, Date.now, photoStorage);
   const listeners = new Set<() => void>();
   let connected = false;
   let foreground = AppState.currentState !== 'background';
@@ -30,8 +31,8 @@ function createRuntime(db: SQLiteDatabase) {
   const request = () => { void sync.requestSync().catch(console.error); };
   const session: VisitSession = {
     ...visits,
-    async save(input) {
-      const saved = await visits.save(input);
+    async save(input, photoUri) {
+      const saved = await visits.save(input, photoUri);
       request();
       return saved;
     },
